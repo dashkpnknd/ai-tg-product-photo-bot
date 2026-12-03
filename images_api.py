@@ -60,9 +60,16 @@ class ImageEditor:
             raise ImageEditError(message)
 
         try:
-            result = base64.b64decode(response.json()["data"][0]["b64_json"], validate=True)
+            data = response.json()
+            result = base64.b64decode(data["data"][0]["b64_json"], validate=True)
         except (ValueError, KeyError, IndexError, TypeError, binascii.Error) as error:
             raise ImageEditError("OpenAI вернул ответ без файла. Проверь расход перед повторной попыткой.") from error
+        usage = data.get("usage", {})
+        if isinstance(usage, dict):
+            details = usage.get("input_tokens_details") or {}
+            logger.info("Image edit usage: request_id=%s image_input=%s text_input=%s output=%s total=%s",
+                        response.headers.get("x-request-id"), details.get("image_tokens"),
+                        details.get("text_tokens"), usage.get("output_tokens"), usage.get("total_tokens"))
         if not result.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ImageEditError("OpenAI вернул файл в неожиданном формате.")
         return result
