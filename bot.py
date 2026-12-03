@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 from pathlib import Path
 from secrets import token_hex
 
@@ -105,19 +106,22 @@ class PhotoBot:
             return False
         if user.id in self.allowed_users:
             return True
-        message = update.message
-        if self.invites and message and message.text and self.invites.grant(user.id, message.text):
-            self.allowed_users.add(user.id)
-            return True
         if update.callback_query:
             await update.callback_query.answer("Доступ к боту закрыт.", show_alert=True)
         elif self.invites:
-            await update.effective_message.reply_text("Отправь код доступа обычным сообщением, чтобы открыть меню.")
+            await update.effective_message.reply_text("Отправь команду доступа, которую тебе дали, чтобы открыть меню.")
         else:
             await update.effective_message.reply_text(
                 f"Доступ к боту закрыт. Передай администратору свой Telegram ID: {user.id}."
             )
         return False
+
+    async def redeem_invite(self, update: Update, context) -> None:
+        user = update.effective_user
+        if self.invites and user and user.id not in self.allowed_users:
+            self.invites.grant(user.id)
+            self.allowed_users.add(user.id)
+        await self.start(update, context)
 
     async def start(self, update: Update, context) -> None:
         if not await self.permitted(update):
@@ -346,14 +350,18 @@ def main() -> None:
         os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare").strip(),
         quality,
     )
-    invite_code = os.getenv("TELEGRAM_INVITE_CODE", "").strip()
+    invite_code = os.getenv("TELEGRAM_INVITE_CODE", "").strip().removeprefix("/").lower()
+    if invite_code and (not re.fullmatch(r"[a-z0-9_]{1,32}", invite_code) or invite_code in {"start", "cancel"}):
+        raise SystemExit("TELEGRAM_INVITE_CODE должен быть отдельной командой Telegram.")
     access_path = os.getenv("TELEGRAM_ACCESS_DB", "").strip()
-    invites = InviteAccess(Path(access_path or ".state/access.sqlite3"), invite_code) if invite_code else None
+    invites = InviteAccess(Path(access_path or ".state/access.sqlite3")) if invite_code else None
     photo_bot = PhotoBot(editor, allowed_users, parallel_edits, invites)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     application = Application.builder().token(token).post_init(register_commands).build()
     application.add_handler(CommandHandler(["start", "cancel"], photo_bot.start))
+    if invite_code:
+        application.add_handler(CommandHandler(invite_code, photo_bot.redeem_invite, filters=filters.ChatType.PRIVATE))
     application.add_handler(CallbackQueryHandler(photo_bot.on_button))
     application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, photo_bot.on_input))
     application.add_error_handler(on_error)
