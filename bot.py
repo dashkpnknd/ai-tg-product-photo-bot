@@ -333,7 +333,7 @@ def main() -> None:
         raise SystemExit("Проверь OPENAI_IMAGE_QUALITY в настройках.")
     editor = ImageEditor(
         os.getenv("OPENAI_API_KEY", "").strip(),
-        os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare").strip(),
+        os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare").strip(),
         quality,
     )
     photo_bot = PhotoBot(editor, allowed_users, parallel_edits)
