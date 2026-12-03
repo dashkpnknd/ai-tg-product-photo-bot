@@ -9,6 +9,7 @@ from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Inp
 from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
+from access import InviteAccess
 from images_api import ImageEditError, ImageEditor
 from workflow import FIELD_DEFAULTS, FIELD_LABELS, FIELD_QUESTIONS, MAX_FILE_BYTES, MODES, Draft, Image
 
@@ -18,9 +19,12 @@ BUSY_TEXT = "Правка уже в работе. Я пришлю файл в э
 
 
 class PhotoBot:
-    def __init__(self, editor: ImageEditor, allowed_users: set[int], parallel_edits: int) -> None:
+    def __init__(
+        self, editor: ImageEditor, allowed_users: set[int], parallel_edits: int, invites: InviteAccess | None = None
+    ) -> None:
         self.editor = editor
-        self.allowed_users = allowed_users
+        self.invites = invites
+        self.allowed_users = allowed_users | (invites.users() if invites else set())
         self.slots = asyncio.Semaphore(parallel_edits)
         self.drafts: dict[int, Draft] = {}
 
@@ -101,8 +105,14 @@ class PhotoBot:
             return False
         if user.id in self.allowed_users:
             return True
+        message = update.message
+        if self.invites and message and message.text and self.invites.grant(user.id, message.text):
+            self.allowed_users.add(user.id)
+            return True
         if update.callback_query:
             await update.callback_query.answer("Доступ к боту закрыт.", show_alert=True)
+        elif self.invites:
+            await update.effective_message.reply_text("Отправь код доступа обычным сообщением, чтобы открыть меню.")
         else:
             await update.effective_message.reply_text(
                 f"Доступ к боту закрыт. Передай администратору свой Telegram ID: {user.id}."
@@ -336,7 +346,10 @@ def main() -> None:
         os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.5-flare").strip(),
         quality,
     )
-    photo_bot = PhotoBot(editor, allowed_users, parallel_edits)
+    invite_code = os.getenv("TELEGRAM_INVITE_CODE", "").strip()
+    access_path = os.getenv("TELEGRAM_ACCESS_DB", "").strip()
+    invites = InviteAccess(Path(access_path or ".state/access.sqlite3"), invite_code) if invite_code else None
+    photo_bot = PhotoBot(editor, allowed_users, parallel_edits, invites)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     application = Application.builder().token(token).post_init(register_commands).build()
